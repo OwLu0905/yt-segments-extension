@@ -181,6 +181,31 @@ function setupVideoListeners() {
 // UI COMPONENTS MODULE
 // ============================================================================
 
+// SVG Icon helpers
+function createPlayIcon() {
+  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+    <path d="M8 5v14l11-7z"/>
+  </svg>`;
+}
+
+function createStopIcon() {
+  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+    <path d="M6 6h12v12H6z"/>
+  </svg>`;
+}
+
+function createReplayIcon() {
+  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+    <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/>
+  </svg>`;
+}
+
+function createDeleteIcon() {
+  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+    <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+  </svg>`;
+}
+
 // Create a segment card DOM element
 function createSegmentCard(segment, index) {
   const segmentDiv = document.createElement("div");
@@ -203,9 +228,10 @@ function createSegmentCard(segment, index) {
       </label>
     </div>
     <div class="segment-controls">
-      <button data-index="${index}" class="play-segment" style="display: ${isActive ? 'none' : 'inline-block'}">▶ Play</button>
-      <button data-index="${index}" class="stop-segment" style="display: ${isActive ? 'inline-block' : 'none'}">⏹ Stop</button>
-      <button data-index="${index}" class="delete-segment">Delete</button>
+      <button data-index="${index}" class="play-segment" title="Play segment" style="display: ${isActive ? 'none' : 'inline-flex'}">${createPlayIcon()}</button>
+      <button data-index="${index}" class="stop-segment" title="Stop playback" style="display: ${isActive ? 'inline-flex' : 'none'}">${createStopIcon()}</button>
+      <button data-index="${index}" class="replay-segment" title="Replay segment from start">${createReplayIcon()}</button>
+      <button data-index="${index}" class="delete-segment" title="Delete segment">${createDeleteIcon()}</button>
     </div>
   `;
 
@@ -252,7 +278,7 @@ function attachSegmentListeners() {
   const playButtons = document.querySelectorAll(".play-segment");
   playButtons.forEach(button => {
     button.addEventListener("click", async (e) => {
-      const index = parseInt(e.target.dataset.index);
+      const index = parseInt(e.target.closest('button').dataset.index);
       const videoId = getVideoId();
       const segments = await getSegments(videoId);
       const segment = segments[index];
@@ -271,6 +297,22 @@ function attachSegmentListeners() {
     });
   });
 
+  // Replay buttons
+  const replayButtons = document.querySelectorAll(".replay-segment");
+  replayButtons.forEach(button => {
+    button.addEventListener("click", async (e) => {
+      const index = parseInt(e.target.closest('button').dataset.index);
+      const videoId = getVideoId();
+      const segments = await getSegments(videoId);
+      const segment = segments[index];
+
+      if (segment) {
+        // Force replay from start, regardless of current state
+        playSegment(index, segment.start, segment.end);
+      }
+    });
+  });
+
   // Loop checkboxes
   const loopCheckboxes = document.querySelectorAll(".loop-checkbox");
   loopCheckboxes.forEach(checkbox => {
@@ -285,7 +327,7 @@ function attachSegmentListeners() {
   const deleteButtons = document.querySelectorAll(".delete-segment");
   deleteButtons.forEach(button => {
     button.addEventListener("click", async (e) => {
-      const index = parseInt(e.target.dataset.index);
+      const index = parseInt(e.target.closest('button').dataset.index);
       const videoId = getVideoId();
 
       // Stop if deleting active segment
@@ -667,48 +709,62 @@ function injectStyles() {
       gap: 4px;
     }
 
-    .play-segment {
-      padding: 4px 12px;
-      background-color: #28a745;
-      color: white;
+    .segment-controls button {
+      min-width: 32px;
+      width: 32px;
+      height: 32px;
+      padding: 0;
       border: none;
-      border-radius: 4px;
+      border-radius: 50%;
       cursor: pointer;
-      font-size: 12px;
-      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+    }
+
+    .segment-controls button svg {
+      display: block;
+    }
+
+    .play-segment {
+      background-color: #28a74533;
+      color: #28a745;
     }
 
     .play-segment:hover {
-      background-color: #218838;
+      background-color: #28a74566;
+      transform: scale(1.05);
     }
 
     .stop-segment {
-      padding: 4px 12px;
-      background-color: #dc3545;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 12px;
-      flex: 1;
+      background-color: #dc354533;
+      color: #dc3545;
     }
 
     .stop-segment:hover {
-      background-color: #c82333;
+      background-color: #dc354566;
+      transform: scale(1.05);
+    }
+
+    .replay-segment {
+      background-color: #007bff33;
+      color: #007bff;
+    }
+
+    .replay-segment:hover {
+      background-color: #007bff66;
+      transform: scale(1.05);
     }
 
     .delete-segment {
-      padding: 4px 12px;
-      background-color: #6c757d;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 12px;
+      background-color: #6c757d33;
+      color: #6c757d;
     }
 
     .delete-segment:hover {
-      background-color: #5a6268;
+      background-color: #6c757d66;
+      transform: scale(1.05);
     }
 
     .no-segments {
