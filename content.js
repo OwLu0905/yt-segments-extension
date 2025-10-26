@@ -1,18 +1,51 @@
 // Observer to watch for DOM changes
 let observer = null;
 const BUTTON_ID = "custom-injected-button";
+const PANEL_ID = "custom-injected-panel";
+let currentVideoId = null;
+
+// Extract YouTube video ID from URL
+function getVideoId() {
+  const urlParams = new URLSearchParams(window.location.search);
+  return urlParams.get('v');
+}
 
 chrome.runtime.onMessage.addListener(function(request) {
   console.log("Content script received message:", request);
 
   if (request && request.type === 'pageRendered') {
-    setupButtonInjection();
+    const newVideoId = getVideoId();
+
+    // If video ID changed, just reload segments instead of re-injecting everything
+    if (newVideoId && newVideoId !== currentVideoId) {
+      console.log(`Video navigation detected: ${currentVideoId} -> ${newVideoId}`);
+      currentVideoId = newVideoId;
+
+      // If panel exists and is visible, reload segments
+      const panel = document.getElementById(PANEL_ID);
+      if (panel) {
+        loadSegments();
+      } else {
+        // Panel doesn't exist yet, do full setup
+        setupButtonInjection();
+      }
+    } else if (!currentVideoId) {
+      // First time setup
+      setupButtonInjection();
+    }
   }
 });
 
 function setupButtonInjection() {
+  // Inject CSS styles first
+  injectStyles();
+
+  // Update current video ID
+  currentVideoId = getVideoId();
+
   // Try to inject immediately
   injectButton();
+  injectPanel();
 
   // Set up observer to watch for YouTube re-rendering the buttons area
   setupObserver();
@@ -26,6 +59,15 @@ function setupObserver() {
 
   // Create a new observer
   observer = new MutationObserver((mutations) => {
+    // Check if video ID has changed (user navigated to different video)
+    const newVideoId = getVideoId();
+    if (newVideoId && newVideoId !== currentVideoId) {
+      console.log(`Video changed from ${currentVideoId} to ${newVideoId}`);
+      currentVideoId = newVideoId;
+      // Reload segments for the new video
+      loadSegments();
+    }
+
     // Check if our button still exists
     const existingButton = document.getElementById(BUTTON_ID);
     const buttonsContainer = document.querySelector("#above-the-fold #top-level-buttons-computed");
@@ -34,6 +76,16 @@ function setupObserver() {
     if (buttonsContainer && !existingButton) {
       console.log("Buttons area re-rendered, re-injecting button");
       injectButton();
+    }
+
+    // Check if our panel still exists
+    const existingPanel = document.getElementById(PANEL_ID);
+    const bottomRow = document.querySelector("#bottom-row");
+
+    // If bottom-row exists but our panel doesn't, re-inject
+    if (bottomRow && !existingPanel) {
+      console.log("Bottom row re-rendered, re-injecting panel");
+      injectPanel();
     }
   });
 
@@ -74,8 +126,9 @@ function injectButton() {
   // Create button with proper styling
   const button = document.createElement("button");
   button.id = BUTTON_ID; // Add unique ID to track our button
-  button.textContent = "AAAAAAA";
+  button.textContent = "Segment";
 
+	button.style = "margin-left: 8px"
   button.classList.add(
     "yt-spec-button-shape-next",
     "yt-spec-button-shape-next--tonal",
@@ -85,6 +138,223 @@ function injectButton() {
     "yt-spec-button-shape-next--enable-backdrop-filter-experiment"
   );
 
+  // Add click event to toggle panel visibility
+  button.addEventListener("click", () => {
+    const panel = document.getElementById(PANEL_ID);
+    if (panel) {
+      panel.classList.toggle("panel-visible");
+      console.log("Panel visibility toggled");
+    }
+  });
+
   buttonsContainer.appendChild(button);
   console.log("Button injected successfully!");
+}
+
+function injectPanel() {
+  const bottomRow = document.querySelector("#bottom-row");
+
+  console.log("Attempting to inject panel, bottom-row:", bottomRow);
+
+  if (!bottomRow) {
+    console.error("Could not find #bottom-row element");
+    return;
+  }
+
+  // Check if panel already exists to avoid duplicates
+  const existingPanel = document.getElementById(PANEL_ID);
+  if (existingPanel) {
+    console.log("Panel already exists, skipping injection");
+    return;
+  }
+
+  // Create panel element
+  const panel = document.createElement("div");
+  panel.id = PANEL_ID;
+
+  // Add some basic styling - hidden by default
+  panel.style.cssText = `
+    padding: 16px;
+    background-color: var(--yt-spec-raised-background);
+    color: var(--yt-spec-text-primary);
+    border-radius: 12px;
+    margin-top: 12px;
+    width: 100%;
+    display: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  `;
+
+  // Build the panel content
+  panel.innerHTML = `
+    <div style="margin-bottom: 16px;">
+      <h3 style="margin: 0 0 12px 0; font-size: 16px; font-weight: 600;">Video Segments</h3>
+      <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+        <input type="number" id="segment-start" placeholder="Start (seconds)"
+               style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px;" />
+        <input type="number" id="segment-end" placeholder="End (seconds)"
+               style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px;" />
+        <button id="save-segment"
+                style="padding: 8px 16px; background-color: #065fd4; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 500;">
+          Save
+        </button>
+      </div>
+      <div id="segments-list" style="max-height: 200px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 8px;"></div>
+    </div>
+  `;
+
+  // Insert as first child of bottom-row
+  bottomRow.insertBefore(panel, bottomRow.firstChild);
+
+  // Add event listener for save button
+  const saveButton = panel.querySelector("#save-segment");
+  saveButton.addEventListener("click", handleSaveSegment);
+
+  // Load and display existing segments
+  loadSegments();
+
+  console.log("Panel injected successfully as first child of #bottom-row!");
+}
+
+// Handle saving a segment
+async function handleSaveSegment() {
+  const startInput = document.getElementById("segment-start");
+  const endInput = document.getElementById("segment-end");
+
+  const start = parseFloat(startInput.value);
+  const end = parseFloat(endInput.value);
+
+  if (isNaN(start) || isNaN(end)) {
+    console.error("Invalid start or end time");
+    return;
+  }
+
+  const videoId = getVideoId();
+  if (!videoId) {
+    console.error("Could not get video ID");
+    return;
+  }
+
+  const storageKey = `segments_${videoId}`;
+
+  // Get existing segments
+  const result = await chrome.storage.local.get(storageKey);
+  const videoSegments = result[storageKey] || [];
+
+  // Add new segment
+  videoSegments.push({ start, end });
+
+  // Save back to storage
+  await chrome.storage.local.set({ [storageKey]: videoSegments });
+
+  console.log(`Saved segment [${start}, ${end}] for video ${videoId}`);
+
+  // Clear inputs
+  startInput.value = "";
+  endInput.value = "";
+
+  // Reload the segments list
+  loadSegments();
+}
+
+// Load and display segments
+async function loadSegments() {
+  const videoId = getVideoId();
+  if (!videoId) {
+    console.error("Could not get video ID");
+    return;
+  }
+
+  const storageKey = `segments_${videoId}`;
+  const result = await chrome.storage.local.get(storageKey);
+  const videoSegments = result[storageKey] || [];
+
+  const segmentsList = document.getElementById("segments-list");
+  if (!segmentsList) {
+    return;
+  }
+
+  // Clear current list
+  segmentsList.innerHTML = "";
+
+  if (videoSegments.length === 0) {
+    segmentsList.innerHTML = '<p style="color: #666; font-size: 14px; margin: 0;">No segments saved yet.</p>';
+    return;
+  }
+
+  // Display each segment
+  videoSegments.forEach((segment, index) => {
+    const segmentDiv = document.createElement("div");
+    segmentDiv.style.cssText = `
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px;
+      border: 1px solid #e0e0e0;
+      border-radius: 12px;
+      margin-bottom: 8px;
+      width: 25%;
+    `;
+
+    segmentDiv.innerHTML = `
+      <span style="font-size: 14px;">Segment ${index + 1}: ${segment.start}s - ${segment.end}s</span>
+      <button data-index="${index}" class="delete-segment"
+              style="padding: 4px 12px; background-color: #cc0000; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">
+        Delete
+      </button>
+    `;
+
+    segmentsList.appendChild(segmentDiv);
+  });
+
+  // Add delete event listeners
+  const deleteButtons = segmentsList.querySelectorAll(".delete-segment");
+  deleteButtons.forEach(button => {
+    button.addEventListener("click", (e) => {
+      const index = parseInt(e.target.dataset.index);
+      deleteSegment(index);
+    });
+  });
+}
+
+// Delete a segment
+async function deleteSegment(index) {
+  const videoId = getVideoId();
+  if (!videoId) {
+    console.error("Could not get video ID");
+    return;
+  }
+
+  const storageKey = `segments_${videoId}`;
+  const result = await chrome.storage.local.get(storageKey);
+  const videoSegments = result[storageKey] || [];
+
+  // Remove the segment at the specified index
+  videoSegments.splice(index, 1);
+
+  // Save back to storage
+  await chrome.storage.local.set({ [storageKey]: videoSegments });
+
+  console.log(`Deleted segment at index ${index} for video ${videoId}`);
+
+  // Reload the segments list
+  loadSegments();
+}
+
+// Inject CSS for panel visibility toggle
+function injectStyles() {
+  // Check if styles already exist
+  if (document.getElementById("custom-panel-styles")) {
+    return;
+  }
+
+  const style = document.createElement("style");
+  style.id = "custom-panel-styles";
+  style.textContent = `
+    #${PANEL_ID}.panel-visible {
+      display: block !important;
+      opacity: 1 !important;
+    }
+  `;
+  document.head.appendChild(style);
 }
