@@ -9,6 +9,8 @@ let activeSegmentIndex = null;
 let playbackMonitorInterval = null;
 let loopStates = new Map(); // Map<segmentIndex, boolean>
 let isProgrammaticSeek = false; // Flag to differentiate programmatic seeks from manual seeks
+let videoListenersSetup = false; // Flag to track if video listeners are already set up
+let seekedListener = null; // Store reference to the seeked listener for cleanup
 
 // ============================================================================
 // UTILITY FUNCTIONS
@@ -162,10 +164,19 @@ function monitorSegmentPlayback(start, end, segmentIndex) {
 // Setup video event listeners
 function setupVideoListeners() {
   const video = getVideoPlayer();
-  if (!video) return;
+  if (!video) {
+    console.log("Video player not found, will retry on next injection");
+    return;
+  }
 
-  // Detect manual seeking - stop segment if user manually seeks
-  video.addEventListener('seeked', () => {
+  // Remove old listener if it exists
+  if (seekedListener && videoListenersSetup) {
+    video.removeEventListener('seeked', seekedListener);
+    console.log("Removed old seeked listener");
+  }
+
+  // Create new listener
+  seekedListener = () => {
     // Only stop if this was a manual seek, not a programmatic one
     if (isProgrammaticSeek) {
       isProgrammaticSeek = false; // Reset flag
@@ -174,7 +185,13 @@ function setupVideoListeners() {
       console.log("Manual seek detected, stopping segment playback");
       stopSegment();
     }
-  });
+  };
+
+  // Attach the listener
+  video.addEventListener('seeked', seekedListener);
+
+  videoListenersSetup = true;
+  console.log("Video listeners set up successfully");
 }
 
 // ============================================================================
@@ -278,7 +295,17 @@ function attachSegmentListeners() {
   const playButtons = document.querySelectorAll(".play-segment");
   playButtons.forEach(button => {
     button.addEventListener("click", async (e) => {
-      const index = parseInt(e.target.closest('button').dataset.index);
+      e.preventDefault();
+      e.stopPropagation();
+
+      const btn = e.currentTarget;
+      const index = parseInt(btn.dataset.index);
+
+      if (isNaN(index)) {
+        console.error("Invalid index for play button");
+        return;
+      }
+
       const videoId = getVideoId();
       const segments = await getSegments(videoId);
       const segment = segments[index];
@@ -301,7 +328,17 @@ function attachSegmentListeners() {
   const replayButtons = document.querySelectorAll(".replay-segment");
   replayButtons.forEach(button => {
     button.addEventListener("click", async (e) => {
-      const index = parseInt(e.target.closest('button').dataset.index);
+      e.preventDefault();
+      e.stopPropagation();
+
+      const btn = e.currentTarget;
+      const index = parseInt(btn.dataset.index);
+
+      if (isNaN(index)) {
+        console.error("Invalid index for replay button");
+        return;
+      }
+
       const videoId = getVideoId();
       const segments = await getSegments(videoId);
       const segment = segments[index];
@@ -327,7 +364,17 @@ function attachSegmentListeners() {
   const deleteButtons = document.querySelectorAll(".delete-segment");
   deleteButtons.forEach(button => {
     button.addEventListener("click", async (e) => {
-      const index = parseInt(e.target.closest('button').dataset.index);
+      e.preventDefault();
+      e.stopPropagation();
+
+      const btn = e.currentTarget;
+      const index = parseInt(btn.dataset.index);
+
+      if (isNaN(index)) {
+        console.error("Invalid index for delete button");
+        return;
+      }
+
       const videoId = getVideoId();
 
       // Stop if deleting active segment
@@ -345,10 +392,34 @@ function attachSegmentListeners() {
   });
 }
 
-chrome.runtime.onMessage.addListener(function(request) {
+chrome.runtime.onMessage.addListener(async function(request) {
   console.log("Content script received message:", request);
 
+  // Handle extension toggle
+  if (request && request.type === 'toggleExtension') {
+    if (request.enabled) {
+      // Extension enabled - inject if not already present
+      if (!document.getElementById(BUTTON_ID)) {
+        setupButtonInjection();
+      }
+    } else {
+      // Extension disabled - remove injected elements
+      removeInjectedElements();
+    }
+    return;
+  }
+
+  // Handle page rendered
   if (request && request.type === 'pageRendered') {
+    // Check if extension is enabled
+    const result = await chrome.storage.local.get(['extensionEnabled']);
+    const isEnabled = result.extensionEnabled !== false; // Default to true
+
+    if (!isEnabled) {
+      console.log("Extension is disabled, skipping injection");
+      return;
+    }
+
     const newVideoId = getVideoId();
 
     // If video ID changed, just reload segments instead of re-injecting everything
@@ -390,6 +461,48 @@ function setupButtonInjection() {
 
   // Set up observer to watch for YouTube re-rendering the buttons area
   setupObserver();
+}
+
+function removeInjectedElements() {
+  // Stop any active playback
+  stopSegment();
+
+  // Remove video event listeners
+  const video = getVideoPlayer();
+  if (video && seekedListener && videoListenersSetup) {
+    video.removeEventListener('seeked', seekedListener);
+    console.log("Removed seeked listener during cleanup");
+  }
+
+  // Remove button
+  const button = document.getElementById(BUTTON_ID);
+  if (button) {
+    button.remove();
+  }
+
+  // Remove panel
+  const panel = document.getElementById(PANEL_ID);
+  if (panel) {
+    panel.remove();
+  }
+
+  // Remove styles
+  const styles = document.getElementById("custom-panel-styles");
+  if (styles) {
+    styles.remove();
+  }
+
+  // Disconnect observer
+  if (observer) {
+    observer.disconnect();
+    observer = null;
+  }
+
+  // Reset video listeners flag so they can be set up again
+  videoListenersSetup = false;
+  seekedListener = null;
+
+  console.log("Extension elements removed");
 }
 
 function setupObserver() {

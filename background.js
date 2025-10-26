@@ -5,12 +5,13 @@ const MessageType = {
 
 /**
  * Track main frame document loads and notify content scripts when page is ready
+ * onCompleted fires after the page has fully loaded
  */
-chrome.webRequest.onCompleted.addListener(
-  function(details) {
-    // Only process main frame requests (actual page loads, not images/scripts/etc)
-    if (details.type === 'main_frame' && details.tabId > 0) {
-      console.log("Page loaded:", details.url);
+chrome.webNavigation.onCompleted.addListener(
+  details => {
+    // Only process main frame navigation on YouTube
+    if (details.frameId === 0) {
+      console.log("YouTube page loaded:", details.url);
 
       // Send message to content script
       chrome.tabs.sendMessage(details.tabId, { type: MessageType.PAGE_RENDERED })
@@ -20,7 +21,7 @@ chrome.webRequest.onCompleted.addListener(
         });
     }
   },
-  { urls: ['<all_urls>'] }
+  { url: [{ hostSuffix: 'youtube.com' }] }
 );
 
 /**
@@ -29,7 +30,7 @@ chrome.webRequest.onCompleted.addListener(
  */
 chrome.webNavigation.onHistoryStateUpdated.addListener(
   details => {
-    console.log("SPA navigation detected:", details.url);
+    console.log("YouTube SPA navigation detected:", details.url);
 
     // Send message to content script for SPA navigation
     chrome.tabs.sendMessage(details.tabId, { type: MessageType.PAGE_RENDERED })
@@ -37,5 +38,5 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(
         console.log("Could not send message to tab", details.tabId, err);
       });
   },
-  { urls: ['<all_urls>'] }
+  { url: [{ hostSuffix: 'youtube.com' }] }
 );

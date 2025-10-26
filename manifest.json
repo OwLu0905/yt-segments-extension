@@ -12,7 +12,8 @@
   },
   "permissions": [
     "storage",
-    "webNavigation"
+    "webNavigation",
+    "tabs"
   ],
   "commands": {
     "wxt:reload-extension": {
@@ -24,6 +25,10 @@
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "YouTube Segment Manager",
+    "default_popup": "popup.html"
   },
   "host_permissions": [
     "*://*.youtube.com/*"
