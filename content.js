@@ -123,9 +123,12 @@ function stopSegment() {
     playbackMonitorInterval = null;
   }
 
-  const video = getVideoPlayer();
-  if (video) {
-    video.pause();
+  // Only pause if there was an active segment playing
+  if (activeSegmentIndex !== null) {
+    const video = getVideoPlayer();
+    if (video) {
+      video.pause();
+    }
   }
 
   activeSegmentIndex = null;
@@ -646,7 +649,7 @@ function injectPanel(retryCount = 0) {
   panel.innerHTML = `
     <div style="margin-bottom: 16px;">
       <h3 style="margin: 0 0 12px 0; font-size: 16px; font-weight: 600;">Video Segments</h3>
-      <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+      <div style="display: flex; gap: 8px; margin-bottom: 12px; width: 50%">
         <input type="number" id="segment-start" placeholder="Start (seconds)" class="segment-input" />
         <input type="number" id="segment-end" placeholder="End (seconds)" class="segment-input" />
         <button id="save-segment" class="save-segment-btn">Save</button>
@@ -746,24 +749,25 @@ function injectStyles() {
 
     /* Segment form inputs */
     .segment-input {
+			all: unset;
       flex: 1;
-      padding: 8px;
-      border: 1px solid #ccc;
-      border-radius: 4px;
+			background: #ffffff1c;
+			padding: 2px 20px;
+			border-radius: 12px;
     }
 
     .save-segment-btn {
       padding: 8px 16px;
-      background-color: #065fd4;
-      color: white;
+      background-color: #d4750633;
+      color: #d47506;
       border: none;
-      border-radius: 4px;
+      border-radius: 12px;
       cursor: pointer;
       font-weight: 500;
     }
 
     .save-segment-btn:hover {
-      background-color: #0456b8;
+      background-color: #d4750666;
     }
 
     /* Segments list */
@@ -781,7 +785,7 @@ function injectStyles() {
       flex-direction: column;
       gap: 8px;
       padding: 12px;
-      border: 1px solid #e0e0e0;
+      border: 1px solid #e0e0e033;
       border-radius: 12px;
       margin-bottom: 8px;
       width: 25%;
@@ -790,8 +794,8 @@ function injectStyles() {
     }
 
     .segment-card.active {
-      border-color: #065fd4;
-      background-color: rgba(6, 95, 212, 0.1);
+      border-color: #065fd433;
+			background: linear-gradient(to bottom, rgba(6, 95, 212, 0.15), transparent);
     }
 
     .segment-info {
