@@ -4,10 +4,135 @@ const BUTTON_ID = "custom-injected-button";
 const PANEL_ID = "custom-injected-panel";
 let currentVideoId = null;
 
+// ============================================================================
+// UTILITY FUNCTIONS
+// ============================================================================
+
 // Extract YouTube video ID from URL
 function getVideoId() {
   const urlParams = new URLSearchParams(window.location.search);
   return urlParams.get('v');
+}
+
+// ============================================================================
+// STORAGE MODULE
+// ============================================================================
+
+// Get storage key for a video ID
+function getStorageKey(videoId) {
+  return `segments_${videoId}`;
+}
+
+// Get all segments for a video
+async function getSegments(videoId) {
+  if (!videoId) {
+    console.error("Cannot get segments: no video ID provided");
+    return [];
+  }
+
+  const storageKey = getStorageKey(videoId);
+  const result = await chrome.storage.local.get(storageKey);
+  return result[storageKey] || [];
+}
+
+// Save a new segment for a video
+async function saveSegment(videoId, segment) {
+  if (!videoId) {
+    console.error("Cannot save segment: no video ID provided");
+    return false;
+  }
+
+  const segments = await getSegments(videoId);
+  segments.push(segment);
+
+  const storageKey = getStorageKey(videoId);
+  await chrome.storage.local.set({ [storageKey]: segments });
+
+  console.log(`Saved segment [${segment.start}, ${segment.end}] for video ${videoId}`);
+  return true;
+}
+
+// Delete a segment by index
+async function deleteSegmentByIndex(videoId, index) {
+  if (!videoId) {
+    console.error("Cannot delete segment: no video ID provided");
+    return false;
+  }
+
+  const segments = await getSegments(videoId);
+  segments.splice(index, 1);
+
+  const storageKey = getStorageKey(videoId);
+  await chrome.storage.local.set({ [storageKey]: segments });
+
+  console.log(`Deleted segment at index ${index} for video ${videoId}`);
+  return true;
+}
+
+// ============================================================================
+// YOUTUBE PLAYER MODULE
+// ============================================================================
+
+// Get reference to YouTube video player
+function getVideoPlayer() {
+  return document.querySelector('video');
+}
+
+// ============================================================================
+// UI COMPONENTS MODULE
+// ============================================================================
+
+// Create a segment card DOM element
+function createSegmentCard(segment, index) {
+  const segmentDiv = document.createElement("div");
+  segmentDiv.className = "segment-card";
+  segmentDiv.dataset.index = index;
+
+  segmentDiv.innerHTML = `
+    <span class="segment-time">Segment ${index + 1}: ${segment.start}s - ${segment.end}s</span>
+    <button data-index="${index}" class="delete-segment">Delete</button>
+  `;
+
+  return segmentDiv;
+}
+
+// Render the segments list
+function renderSegmentsList(segments) {
+  const segmentsList = document.getElementById("segments-list");
+  if (!segmentsList) {
+    return;
+  }
+
+  // Clear current list
+  segmentsList.innerHTML = "";
+
+  if (segments.length === 0) {
+    segmentsList.innerHTML = '<p class="no-segments">No segments saved yet.</p>';
+    return;
+  }
+
+  // Create and append each segment card
+  segments.forEach((segment, index) => {
+    const card = createSegmentCard(segment, index);
+    segmentsList.appendChild(card);
+  });
+
+  // Attach delete event listeners
+  attachDeleteListeners();
+}
+
+// Attach event listeners to delete buttons
+function attachDeleteListeners() {
+  const deleteButtons = document.querySelectorAll(".delete-segment");
+  deleteButtons.forEach(button => {
+    button.addEventListener("click", async (e) => {
+      const index = parseInt(e.target.dataset.index);
+      const videoId = getVideoId();
+
+      await deleteSegmentByIndex(videoId, index);
+      await loadSegments();
+    });
+  });
 }
 
 chrome.runtime.onMessage.addListener(function(request) {
@@ -172,34 +297,16 @@ function injectPanel() {
   const panel = document.createElement("div");
   panel.id = PANEL_ID;
 
-  // Add some basic styling - hidden by default
-  panel.style.cssText = `
-    padding: 16px;
-    background-color: var(--yt-spec-raised-background);
-    color: var(--yt-spec-text-primary);
-    border-radius: 12px;
-    margin-top: 12px;
-    width: 100%;
-    display: none;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-  `;
-
-  // Build the panel content
+  // Build the panel content with CSS classes
   panel.innerHTML = `
     <div style="margin-bottom: 16px;">
       <h3 style="margin: 0 0 12px 0; font-size: 16px; font-weight: 600;">Video Segments</h3>
       <div style="display: flex; gap: 8px; margin-bottom: 12px;">
-        <input type="number" id="segment-start" placeholder="Start (seconds)"
-               style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px;" />
-        <input type="number" id="segment-end" placeholder="End (seconds)"
-               style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px;" />
-        <button id="save-segment"
-                style="padding: 8px 16px; background-color: #065fd4; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 500;">
-          Save
-        </button>
+        <input type="number" id="segment-start" placeholder="Start (seconds)" class="segment-input" />
+        <input type="number" id="segment-end" placeholder="End (seconds)" class="segment-input" />
+        <button id="save-segment" class="save-segment-btn">Save</button>
       </div>
-      <div id="segments-list" style="max-height: 200px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 8px;"></div>
+      <div id="segments-list"></div>
     </div>
   `;
 
@@ -235,29 +342,18 @@ async function handleSaveSegment() {
     return;
   }
 
-  const storageKey = `segments_${videoId}`;
-
-  // Get existing segments
-  const result = await chrome.storage.local.get(storageKey);
-  const videoSegments = result[storageKey] || [];
-
-  // Add new segment
-  videoSegments.push({ start, end });
-
-  // Save back to storage
-  await chrome.storage.local.set({ [storageKey]: videoSegments });
-
-  console.log(`Saved segment [${start}, ${end}] for video ${videoId}`);
+  // Use the storage module
+  await saveSegment(videoId, { start, end });
 
   // Clear inputs
   startInput.value = "";
   endInput.value = "";
 
   // Reload the segments list
-  loadSegments();
+  await loadSegments();
 }
 
-// Load and display segments
+// Load and display segments (refactored to separate data from rendering)
 async function loadSegments() {
   const videoId = getVideoId();
   if (!videoId) {
@@ -265,80 +361,11 @@ async function loadSegments() {
     return;
   }
 
-  const storageKey = `segments_${videoId}`;
-  const result = await chrome.storage.local.get(storageKey);
-  const videoSegments = result[storageKey] || [];
+  // Fetch segments using storage module
+  const segments = await getSegments(videoId);
 
-  const segmentsList = document.getElementById("segments-list");
-  if (!segmentsList) {
-    return;
-  }
-
-  // Clear current list
-  segmentsList.innerHTML = "";
-
-  if (videoSegments.length === 0) {
-    segmentsList.innerHTML = '<p style="color: #666; font-size: 14px; margin: 0;">No segments saved yet.</p>';
-    return;
-  }
-
-  // Display each segment
-  videoSegments.forEach((segment, index) => {
-    const segmentDiv = document.createElement("div");
-    segmentDiv.style.cssText = `
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 8px;
-      border: 1px solid #e0e0e0;
-      border-radius: 12px;
-      margin-bottom: 8px;
-      width: 25%;
-    `;
-
-    segmentDiv.innerHTML = `
-      <span style="font-size: 14px;">Segment ${index + 1}: ${segment.start}s - ${segment.end}s</span>
-      <button data-index="${index}" class="delete-segment"
-              style="padding: 4px 12px; background-color: #cc0000; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">
-        Delete
-      </button>
-    `;
-
-    segmentsList.appendChild(segmentDiv);
-  });
-
-  // Add delete event listeners
-  const deleteButtons = segmentsList.querySelectorAll(".delete-segment");
-  deleteButtons.forEach(button => {
-    button.addEventListener("click", (e) => {
-      const index = parseInt(e.target.dataset.index);
-      deleteSegment(index);
-    });
-  });
-}
-
-// Delete a segment
-async function deleteSegment(index) {
-  const videoId = getVideoId();
-  if (!videoId) {
-    console.error("Could not get video ID");
-    return;
-  }
-
-  const storageKey = `segments_${videoId}`;
-  const result = await chrome.storage.local.get(storageKey);
-  const videoSegments = result[storageKey] || [];
-
-  // Remove the segment at the specified index
-  videoSegments.splice(index, 1);
-
-  // Save back to storage
-  await chrome.storage.local.set({ [storageKey]: videoSegments });
-
-  console.log(`Deleted segment at index ${index} for video ${videoId}`);
-
-  // Reload the segments list
-  loadSegments();
+  // Render using UI components module
+  renderSegmentsList(segments);
 }
 
 // Inject CSS for panel visibility toggle
@@ -351,9 +378,89 @@ function injectStyles() {
   const style = document.createElement("style");
   style.id = "custom-panel-styles";
   style.textContent = `
+    /* Panel visibility toggle */
+    #${PANEL_ID} {
+      padding: 16px;
+      background-color: var(--yt-spec-raised-background);
+      color: var(--yt-spec-text-primary);
+      border-radius: 12px;
+      margin-top: 12px;
+      width: 100%;
+      display: none;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+
     #${PANEL_ID}.panel-visible {
       display: block !important;
       opacity: 1 !important;
+    }
+
+    /* Segment form inputs */
+    .segment-input {
+      flex: 1;
+      padding: 8px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+
+    .save-segment-btn {
+      padding: 8px 16px;
+      background-color: #065fd4;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: 500;
+    }
+
+    .save-segment-btn:hover {
+      background-color: #0456b8;
+    }
+
+    /* Segments list */
+    #segments-list {
+      max-height: 200px;
+      overflow-y: auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* Segment card */
+    .segment-card {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px;
+      border: 1px solid #e0e0e0;
+      border-radius: 12px;
+      margin-bottom: 8px;
+      width: 25%;
+    }
+
+    .segment-time {
+      font-size: 14px;
+    }
+
+    .delete-segment {
+      padding: 4px 12px;
+      background-color: #cc0000;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .delete-segment:hover {
+      background-color: #a00000;
+    }
+
+    .no-segments {
+      color: #666;
+      font-size: 14px;
+      margin: 0;
     }
   `;
   document.head.appendChild(style);
