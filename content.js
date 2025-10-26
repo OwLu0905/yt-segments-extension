@@ -4,6 +4,12 @@ const BUTTON_ID = "custom-injected-button";
 const PANEL_ID = "custom-injected-panel";
 let currentVideoId = null;
 
+// Playback state management
+let activeSegmentIndex = null;
+let playbackMonitorInterval = null;
+let loopStates = new Map(); // Map<segmentIndex, boolean>
+let isProgrammaticSeek = false; // Flag to differentiate programmatic seeks from manual seeks
+
 // ============================================================================
 // UTILITY FUNCTIONS
 // ============================================================================
@@ -78,6 +84,99 @@ function getVideoPlayer() {
   return document.querySelector('video');
 }
 
+// Play a segment with optional looping
+function playSegment(segmentIndex, start, end) {
+  const video = getVideoPlayer();
+  if (!video) {
+    console.error("Video player not found");
+    return;
+  }
+
+  // Stop any currently playing segment
+  stopSegment();
+
+  // Set active segment
+  activeSegmentIndex = segmentIndex;
+
+  // Seek to start time and play (mark as programmatic seek)
+  isProgrammaticSeek = true;
+  video.currentTime = start;
+  video.play();
+
+  // Monitor playback
+  playbackMonitorInterval = setInterval(() => {
+    monitorSegmentPlayback(start, end, segmentIndex);
+  }, 100);
+
+  // Update UI
+  updateSegmentCardsUI();
+
+  console.log(`Playing segment ${segmentIndex}: ${start}s - ${end}s`);
+}
+
+// Stop current segment playback
+function stopSegment() {
+  if (playbackMonitorInterval) {
+    clearInterval(playbackMonitorInterval);
+    playbackMonitorInterval = null;
+  }
+
+  const video = getVideoPlayer();
+  if (video) {
+    video.pause();
+  }
+
+  activeSegmentIndex = null;
+
+  // Update UI
+  updateSegmentCardsUI();
+
+  console.log("Segment playback stopped");
+}
+
+// Monitor segment playback and handle looping/stopping
+function monitorSegmentPlayback(start, end, segmentIndex) {
+  const video = getVideoPlayer();
+  if (!video) {
+    stopSegment();
+    return;
+  }
+
+  // Check if we've reached or passed the end time
+  if (video.currentTime >= end) {
+    const isLooping = loopStates.get(segmentIndex) || false;
+
+    if (isLooping) {
+      // Loop: restart from beginning (mark as programmatic seek)
+      isProgrammaticSeek = true;
+      video.currentTime = start;
+      console.log(`Looping segment ${segmentIndex}`);
+    } else {
+      // Stop playback
+      stopSegment();
+      console.log(`Segment ${segmentIndex} finished`);
+    }
+  }
+}
+
+// Setup video event listeners
+function setupVideoListeners() {
+  const video = getVideoPlayer();
+  if (!video) return;
+
+  // Detect manual seeking - stop segment if user manually seeks
+  video.addEventListener('seeked', () => {
+    // Only stop if this was a manual seek, not a programmatic one
+    if (isProgrammaticSeek) {
+      isProgrammaticSeek = false; // Reset flag
+      console.log("Programmatic seek completed");
+    } else if (activeSegmentIndex !== null) {
+      console.log("Manual seek detected, stopping segment playback");
+      stopSegment();
+    }
+  });
+}
+
 // ============================================================================
 // UI COMPONENTS MODULE
 // ============================================================================
@@ -88,9 +187,26 @@ function createSegmentCard(segment, index) {
   segmentDiv.className = "segment-card";
   segmentDiv.dataset.index = index;
 
+  const isActive = activeSegmentIndex === index;
+  const isLooping = loopStates.get(index) || false;
+
+  if (isActive) {
+    segmentDiv.classList.add('active');
+  }
+
   segmentDiv.innerHTML = `
-    <span class="segment-time">Segment ${index + 1}: ${segment.start}s - ${segment.end}s</span>
-    <button data-index="${index}" class="delete-segment">Delete</button>
+    <div class="segment-info">
+      <span class="segment-time">Segment ${index + 1}: ${segment.start}s - ${segment.end}s</span>
+      <label class="loop-label">
+        <input type="checkbox" class="loop-checkbox" data-index="${index}" ${isLooping ? 'checked' : ''} />
+        Loop
+      </label>
+    </div>
+    <div class="segment-controls">
+      <button data-index="${index}" class="play-segment" style="display: ${isActive ? 'none' : 'inline-block'}">▶ Play</button>
+      <button data-index="${index}" class="stop-segment" style="display: ${isActive ? 'inline-block' : 'none'}">⏹ Stop</button>
+      <button data-index="${index}" class="delete-segment">Delete</button>
+    </div>
   `;
 
   return segmentDiv;
@@ -117,19 +233,71 @@ function renderSegmentsList(segments) {
     segmentsList.appendChild(card);
   });
 
-  // Attach delete event listeners
-  attachDeleteListeners();
+  // Attach all event listeners
+  attachSegmentListeners();
 }
 
-// Attach event listeners to delete buttons
-function attachDeleteListeners() {
+// Update all segment cards UI based on current playback state
+async function updateSegmentCardsUI() {
+  const videoId = getVideoId();
+  if (!videoId) return;
+
+  const segments = await getSegments(videoId);
+  renderSegmentsList(segments);
+}
+
+// Attach event listeners to all segment controls
+function attachSegmentListeners() {
+  // Play buttons
+  const playButtons = document.querySelectorAll(".play-segment");
+  playButtons.forEach(button => {
+    button.addEventListener("click", async (e) => {
+      const index = parseInt(e.target.dataset.index);
+      const videoId = getVideoId();
+      const segments = await getSegments(videoId);
+      const segment = segments[index];
+
+      if (segment) {
+        playSegment(index, segment.start, segment.end);
+      }
+    });
+  });
+
+  // Stop buttons
+  const stopButtons = document.querySelectorAll(".stop-segment");
+  stopButtons.forEach(button => {
+    button.addEventListener("click", () => {
+      stopSegment();
+    });
+  });
+
+  // Loop checkboxes
+  const loopCheckboxes = document.querySelectorAll(".loop-checkbox");
+  loopCheckboxes.forEach(checkbox => {
+    checkbox.addEventListener("change", (e) => {
+      const index = parseInt(e.target.dataset.index);
+      loopStates.set(index, e.target.checked);
+      console.log(`Segment ${index} loop: ${e.target.checked}`);
+    });
+  });
+
+  // Delete buttons
   const deleteButtons = document.querySelectorAll(".delete-segment");
   deleteButtons.forEach(button => {
     button.addEventListener("click", async (e) => {
       const index = parseInt(e.target.dataset.index);
       const videoId = getVideoId();
 
+      // Stop if deleting active segment
+      if (activeSegmentIndex === index) {
+        stopSegment();
+      }
+
       await deleteSegmentByIndex(videoId, index);
+
+      // Clean up loop state for deleted segment
+      loopStates.delete(index);
+
       await loadSegments();
     });
   });
@@ -145,6 +313,12 @@ chrome.runtime.onMessage.addListener(function(request) {
     if (newVideoId && newVideoId !== currentVideoId) {
       console.log(`Video navigation detected: ${currentVideoId} -> ${newVideoId}`);
       currentVideoId = newVideoId;
+
+      // Stop any active playback when changing videos
+      stopSegment();
+
+      // Clear loop states for new video
+      loopStates.clear();
 
       // If panel exists and is visible, reload segments
       const panel = document.getElementById(PANEL_ID);
@@ -231,14 +405,22 @@ function setupObserver() {
   }
 }
 
-function injectButton() {
+function injectButton(retryCount = 0) {
   const buttonsContainer = document.querySelector("#above-the-fold #top-level-buttons-computed");
 
   console.log("Attempting to inject button, container:", buttonsContainer);
 
   if (!buttonsContainer) {
-    console.error("Could not find buttons container");
-    return;
+    // Retry up to 5 times with increasing delays
+    if (retryCount < 5) {
+      const delay = 500 * (retryCount + 1); // 500ms, 1000ms, 1500ms, 2000ms, 2500ms
+      console.log(`Buttons container not found, retrying in ${delay}ms (attempt ${retryCount + 1}/5)`);
+      setTimeout(() => injectButton(retryCount + 1), delay);
+      return;
+    } else {
+      console.error("Could not find buttons container after 5 retries");
+      return;
+    }
   }
 
   // Check if button already exists to avoid duplicates
@@ -276,14 +458,22 @@ function injectButton() {
   console.log("Button injected successfully!");
 }
 
-function injectPanel() {
+function injectPanel(retryCount = 0) {
   const bottomRow = document.querySelector("#bottom-row");
 
   console.log("Attempting to inject panel, bottom-row:", bottomRow);
 
   if (!bottomRow) {
-    console.error("Could not find #bottom-row element");
-    return;
+    // Retry up to 5 times with increasing delays
+    if (retryCount < 5) {
+      const delay = 500 * (retryCount + 1); // 500ms, 1000ms, 1500ms, 2000ms, 2500ms
+      console.log(`Bottom-row not found, retrying in ${delay}ms (attempt ${retryCount + 1}/5)`);
+      setTimeout(() => injectPanel(retryCount + 1), delay);
+      return;
+    } else {
+      console.error("Could not find #bottom-row element after 5 retries");
+      return;
+    }
   }
 
   // Check if panel already exists to avoid duplicates
@@ -319,6 +509,9 @@ function injectPanel() {
 
   // Load and display existing segments
   loadSegments();
+
+  // Setup video event listeners for manual seeking detection
+  setupVideoListeners();
 
   console.log("Panel injected successfully as first child of #bottom-row!");
 }
@@ -430,22 +623,83 @@ function injectStyles() {
     /* Segment card */
     .segment-card {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 8px;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
       border: 1px solid #e0e0e0;
       border-radius: 12px;
       margin-bottom: 8px;
       width: 25%;
+      background-color: var(--yt-spec-raised-background);
+      transition: all 0.2s ease;
+    }
+
+    .segment-card.active {
+      border-color: #065fd4;
+      background-color: rgba(6, 95, 212, 0.1);
+    }
+
+    .segment-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
 
     .segment-time {
       font-size: 14px;
+      font-weight: 500;
+    }
+
+    .loop-label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .loop-checkbox {
+      cursor: pointer;
+    }
+
+    .segment-controls {
+      display: flex;
+      gap: 4px;
+    }
+
+    .play-segment {
+      padding: 4px 12px;
+      background-color: #28a745;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      flex: 1;
+    }
+
+    .play-segment:hover {
+      background-color: #218838;
+    }
+
+    .stop-segment {
+      padding: 4px 12px;
+      background-color: #dc3545;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      flex: 1;
+    }
+
+    .stop-segment:hover {
+      background-color: #c82333;
     }
 
     .delete-segment {
       padding: 4px 12px;
-      background-color: #cc0000;
+      background-color: #6c757d;
       color: white;
       border: none;
       border-radius: 4px;
@@ -454,7 +708,7 @@ function injectStyles() {
     }
 
     .delete-segment:hover {
-      background-color: #a00000;
+      background-color: #5a6268;
     }
 
     .no-segments {
